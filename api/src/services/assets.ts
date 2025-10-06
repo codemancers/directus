@@ -84,7 +84,17 @@ export class AssetsService {
 		 * with a wrong type. In case of directus_files where id is a uuid, we'll have to verify the
 		 * validity of the uuid ahead of time.
 		 */
-		if (!isValidUuid(id)) throw new ForbiddenError();
+		if (!isValidUuid(id)) {
+			console.warn(`[ForbiddenError:InvalidUUID] Invalid UUID provided`, {
+				id,
+				accountability: this.accountability,
+				action: 'read',
+				collection: 'directus_files',
+				timestamp: new Date().toISOString(),
+			});
+
+			throw new ForbiddenError({ reason: 'Invalid UUID provided' });
+		}
 
 		if (systemPublicKeys.includes(id) === false && this.accountability) {
 			await validateAccess(
@@ -102,7 +112,17 @@ export class AssetsService {
 
 		const exists = await storage.location(file.storage).exists(file.filename_disk);
 
-		if (!exists) throw new ForbiddenError();
+		if (!exists) {
+			console.warn(`[ForbiddenError:FileMissing] File missing in storage`, {
+				id,
+				filename: file.filename_disk,
+				storage: file.storage,
+				accountability: this.accountability,
+				timestamp: new Date().toISOString(),
+			});
+
+			throw new ForbiddenError({ reason: 'File does not exist in storage' });
+		}
 
 		if (range) {
 			const missingRangeLimits = range.start === undefined && range.end === undefined;
