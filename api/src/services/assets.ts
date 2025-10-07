@@ -171,6 +171,13 @@ export class AssetsService {
 		if (type && transforms.length > 0 && SUPPORTED_IMAGE_TRANSFORM_FORMATS.includes(type)) {
 			const maybeNewFormat = TransformationUtils.maybeExtractFormat(transforms);
 
+			console.warn(`[AssetTransform] Preparing transformation`, {
+				fileId: file.id,
+				originalName: file.filename_disk,
+				format: maybeNewFormat,
+				transforms,
+			});
+
 			const assetFilename =
 				path.basename(file.filename_disk, path.extname(file.filename_disk)) +
 				getAssetSuffix(transforms) +
@@ -183,6 +190,12 @@ export class AssetsService {
 			}
 
 			if (exists) {
+				console.warn(`[AssetTransform] Found cached transformed asset`, {
+					fileId: file.id,
+					storage: file.storage,
+					filename: assetFilename,
+				});
+
 				const assetStream = () => storage.location(file.storage).read(assetFilename, { range });
 
 				return {
@@ -191,6 +204,12 @@ export class AssetsService {
 					stat: await storage.location(file.storage).stat(assetFilename),
 				};
 			}
+
+			console.warn(`[AssetTransform] No cached version found, generating new transformation`, {
+				fileId: file.id,
+				storage: file.storage,
+				transforms,
+			});
 
 			// Check image size before transforming. Processing an image that's too large for the
 			// system memory will kill the API. Sharp technically checks for this too in it's
@@ -203,6 +222,13 @@ export class AssetsService {
 				width > (env['ASSETS_TRANSFORM_IMAGE_MAX_DIMENSION'] as number) ||
 				height > (env['ASSETS_TRANSFORM_IMAGE_MAX_DIMENSION'] as number)
 			) {
+				console.warn(`[AssetTransform] Image too large or dimensions unavailable`, {
+					fileId: file.id,
+					width,
+					height,
+					storage: file.storage,
+				});
+
 				logger.warn(`Image is too large to be transformed, or image size couldn't be determined.`);
 				throw new IllegalAssetTransformationError({ invalidTransformations: ['width', 'height'] });
 			}
@@ -210,6 +236,12 @@ export class AssetsService {
 			const { queue, process } = sharp.counters();
 
 			if (queue + process > (env['ASSETS_TRANSFORM_MAX_CONCURRENT'] as number)) {
+				console.warn(`[AssetTransform] Transformation queue full, server too busy`, {
+					active: process,
+					pending: queue,
+					fileId: file.id,
+				});
+
 				throw new ServiceUnavailableError({
 					service: 'files',
 					reason: 'Server too busy',
@@ -230,8 +262,18 @@ export class AssetsService {
 				}
 			} catch (error) {
 				if (error instanceof Error && error.message.startsWith('Expected')) {
+					console.warn(`[AssetTransform] Error:`, {
+						fileId: file.id,
+						error: error.message,
+					});
+
 					throw new InvalidQueryError({ reason: error.message });
 				}
+
+				console.warn(`[AssetTransform] Error:`, {
+					fileId: file.id,
+					error: error instanceof Error && error.message,
+				});
 
 				throw error;
 			}
@@ -239,27 +281,62 @@ export class AssetsService {
 			const readStream = await storage.location(file.storage).read(file.filename_disk, { range, version });
 
 			readStream.on('error', (e: Error) => {
+				console.warn(`[AssetTransform] Error:`, {
+					fileId: file.id,
+					filename: file.filename_disk,
+					error: e.message,
+				});
+
 				logger.error(e, `Couldn't transform file ${file.id}`);
 				readStream.unpipe(transformer);
 			});
 
 			try {
 				await storage.location(file.storage).write(assetFilename, readStream.pipe(transformer), type);
+
+				console.warn(`[AssetTransform] Successfully wrote transformed asset`, {
+					fileId: file.id,
+					output: assetFilename,
+					storage: file.storage,
+				});
 			} catch (error) {
+				console.warn(`[AssetTransform] Error:`, {
+					fileId: file.id,
+					output: assetFilename,
+					storage: file.storage,
+					error: (error as Error).message,
+				});
+
 				try {
 					await storage.location(file.storage).delete(assetFilename);
 				} catch {
+					console.warn(`[AssetTransform] Cleanup failed after write error`, { fileId: file.id });
 					// Ignored to prevent original error from being overwritten
 				}
 
 				if ((error as Error)?.message?.includes('timeout')) {
+					console.warn(`[AssetTransform] Error:`, { fileId: file.id, error: (error as Error).message });
+
 					throw new ServiceUnavailableError({ service: 'assets', reason: `Transformation timed out` });
 				} else {
+					console.warn(`[AssetTransform] Error:`, {
+						fileId: file.id,
+						output: assetFilename,
+						storage: file.storage,
+						error: (error as Error).message,
+					});
+
 					throw error;
 				}
 			}
 
 			const assetStream = () => storage.location(file.storage).read(assetFilename, { range, version });
+
+			console.warn(`[AssetTransform] Returning transformed asset stream`, {
+				fileId: file.id,
+				filename: assetFilename,
+				storage: file.storage,
+			});
 
 			return {
 				stream: deferStream ? assetStream : await assetStream(),
