@@ -79,6 +79,10 @@ export class AssetsService {
 
 		const systemPublicKeys = Object.values(publicSettings || {});
 
+		console.log('ENV:ASSETS_TRANSFORM_IMAGE_MAX_DIMENSION', env['ASSETS_TRANSFORM_IMAGE_MAX_DIMENSION'])
+		console.log('ENV:ASSETS_TRANSFORM_MAX_CONCURRENT', env['ASSETS_TRANSFORM_MAX_CONCURRENT'])
+		console.log('ENV:ASSETS_TRANSFORM_TIMEOUT', env['ASSETS_TRANSFORM_TIMEOUT'])
+
 		/**
 		 * This is a little annoying. Postgres will error out if you're trying to search in `where`
 		 * with a wrong type. In case of directus_files where id is a uuid, we'll have to verify the
@@ -131,6 +135,14 @@ export class AssetsService {
 			const endUnderflow = range.end !== undefined && range.end <= 0;
 
 			if (missingRangeLimits || endBeforeStart || startOverflow || endUnderflow) {
+				console.warn(`[RangeNotSatisfiableError] Invalid range`, {
+					range,
+					fileId: file.id,
+					filename: file.filename_disk,
+					storage: file.storage,
+					accountability: this.accountability,
+				});
+
 				throw new RangeNotSatisfiableError({ range });
 			}
 
