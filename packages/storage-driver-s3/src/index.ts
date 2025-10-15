@@ -129,7 +129,29 @@ export class DriverS3 implements TusDriver {
 			s3ClientConfig.forcePathStyle = this.config.forcePathStyle;
 		}
 
-		return new S3Client(s3ClientConfig);
+		const client = new S3Client(s3ClientConfig);
+
+		// Monitor socket pool status
+		const httpAgent = s3ClientConfig.requestHandler.httpAgent;
+		const httpsAgent = s3ClientConfig.requestHandler.httpsAgent;
+
+		setInterval(() => {
+				const httpSockets = httpAgent?.sockets ? Object.keys(httpAgent.sockets).reduce((sum, key) => sum + httpAgent.sockets[key].length, 0) : 0;
+				const httpRequests = httpAgent?.requests ? Object.keys(httpAgent.requests).reduce((sum, key) => sum + httpAgent.requests[key].length, 0) : 0;
+				const httpsFree = httpsAgent?.freeSockets ? Object.keys(httpsAgent.freeSockets).reduce((sum, key) => sum + httpsAgent.freeSockets[key].length, 0) : 0;
+				const httpsSockets = httpsAgent?.sockets ? Object.keys(httpsAgent.sockets).reduce((sum, key) => sum + httpsAgent.sockets[key].length, 0) : 0;
+				const httpsRequests = httpsAgent?.requests ? Object.keys(httpsAgent.requests).reduce((sum, key) => sum + httpsAgent.requests[key].length, 0) : 0;
+
+				console.log('[S3 SOCKET POOL]', JSON.stringify({
+						timestamp: new Date().toISOString(),
+						http: { active: httpSockets, queued: httpRequests },
+						https: { active: httpsSockets, free: httpsFree, queued: httpsRequests },
+						maxSockets,
+						utilization: `${Math.round((httpsSockets / maxSockets) * 100)}%`
+				}));
+		}, 5000);
+
+		return client;
 	}
 
 	private fullPath(filepath: string) {
