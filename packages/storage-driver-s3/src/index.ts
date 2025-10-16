@@ -69,6 +69,8 @@ export class DriverS3 implements TusDriver {
 	public maxMultipartParts = 10_000 as const;
 	public minPartSize = 5_242_880 as const; // 5MiB
 	public maxUploadSize = 5_497_558_138_880 as const; // 5TiB
+	private activeRequests = 0;
+	private queuedRequests = 0;
 
 	constructor(config: DriverS3Config) {
 		this.config = config;
@@ -158,12 +160,29 @@ export class DriverS3 implements TusDriver {
 	}
 
 	async stat(filepath: string) {
+		this.queuedRequests++;
+		// Log queue state
+    if (this.queuedRequests > 1 || this.activeRequests > 10) {
+			console.log('[S3 REQUEST QUEUE]', JSON.stringify({
+					queued: this.queuedRequests,
+					active: this.activeRequests,
+					total: this.queuedRequests + this.activeRequests,
+					maxSockets: this.config.maxSockets ?? 500,
+					timestamp: new Date().toISOString()
+			}));
+		}
+
+		this.queuedRequests--;
+    this.activeRequests++;
+
 		const { ContentLength, LastModified } = await this.client.send(
 			new HeadObjectCommand({
 				Key: this.fullPath(filepath),
 				Bucket: this.config.bucket,
 			}),
 		);
+
+		this.activeRequests--;
 
 		return {
 			size: ContentLength as number,
